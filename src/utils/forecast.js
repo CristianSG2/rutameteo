@@ -72,7 +72,7 @@ function describe(hazard, run, isWhole) {
     ? `hacia las ${formatTime(a.arrival)}`
     : `de ${formatTime(a.arrival)} a ${formatTime(b.arrival)}`
   const boost = hazard.id === 'rain' ? maxOf(run, 'rain') - 1 : 0
-  return { id: hazard.id, severity: hazard.severity + boost, title: hazard.title(run), where, when, index: a.index }
+  return { id: hazard.id, severity: hazard.severity + boost, title: hazard.title(run), where, when, index: a.index, endIndex: b.index }
 }
 
 /** Avisos agrupados por tramos seguidos, del más serio al menos. */

@@ -69,24 +69,24 @@ export function useRoutePlanner() {
       loadNames(sampled, stale)
     } catch (err) {
       if (stale()) return
-      // Los fallos de red de fetch llegan como TypeError, sin mensaje útil
-      error.value = err instanceof TypeError ? 'No hay conexión con el servicio. Revisa tu red y prueba otra vez.' : err.message
+      // Los fallos de red (TypeError) y los tiempos agotados (DOMException) no traen mensaje útil
+      error.value = err instanceof TypeError || err instanceof DOMException ? 'No hay conexión con el servicio. Revisa tu red y prueba otra vez.' : err.message
       status.value = 'error'
     }
   }
 
-  // Los nombres llegan después del pronóstico, de dos en dos para no saturar Photon
+  // Los nombres llegan poco a poco, empezando por los tramos con avisos
   async function loadNames(sampled, stale) {
-    const queue = sampled.map((p, i) => [p, i]).filter(([p]) => p.role === 'way')
-    const worker = async () => {
-      while (queue.length) {
-        const [p, i] = queue.shift()
-        const name = await reverseGeocode(p.lat, p.lon)
-        if (stale()) return
-        if (name) names.value[i] = name
-      }
+    const flagged = new Set(alerts.value.flatMap((a) => [a.index, a.endIndex]))
+    const queue = sampled
+      .map((p, i) => ({ ...p, i }))
+      .filter((p) => p.role === 'way')
+      .sort((a, b) => flagged.has(b.i) - flagged.has(a.i) || a.i - b.i)
+    for (const { lat, lon, i } of queue) {
+      const name = await reverseGeocode(lat, lon, stale)
+      if (stale()) return
+      if (name) names.value[i] = name
     }
-    await Promise.all([worker(), worker()])
   }
 
   return { status, step, error, plan, forecast, alerts, options, best, departure, selected, search }

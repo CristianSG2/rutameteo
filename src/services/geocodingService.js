@@ -1,20 +1,52 @@
-const BASE = 'https://photon.komoot.io'
+const PHOTON = 'https://photon.komoot.io/api/'
+const OPEN_METEO = 'https://geocoding-api.open-meteo.com/v1/search'
+const NOMINATIM = 'https://nominatim.openstreetmap.org/reverse'
 
-function buildDisplayName(p) {
-  const street = p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street
-  return [...new Set([p.name, street, p.city, p.county, p.country !== 'España' ? p.country : null].filter(Boolean))].join(', ')
+const joinName = (...parts) => [...new Set(parts.filter(Boolean))].join(', ')
+
+async function getJson(url, params, timeout, signal) {
+  const signals = [AbortSignal.timeout(timeout), signal].filter(Boolean)
+  const res = await fetch(`${url}?${new URLSearchParams(params)}`, { signal: AbortSignal.any(signals) })
+  if (!res.ok) throw new Error(`${url} ${res.status}`)
+  return res.json()
 }
 
-function toLocation(feature) {
-  const [lon, lat] = feature.geometry.coordinates
-  return { lat, lon, displayName: buildDisplayName(feature.properties) }
+// Photon conoce calles y sitios concretos, pero a veces se cae
+async function searchPhoton(query, signal) {
+  const data = await getJson(PHOTON, { q: query, limit: 5 }, 2500, signal)
+  return (data.features ?? []).map(({ geometry, properties: p }) => {
+    const street = p.street && p.housenumber ? `${p.street} ${p.housenumber}` : p.street
+    return {
+      lat: geometry.coordinates[1],
+      lon: geometry.coordinates[0],
+      displayName: joinName(p.name, street, p.city, p.county),
+    }
+  })
 }
 
-/** Sugerencias para el autocompletado. Lanza si el servicio falla. */
+// Reserva: solo localidades
+async function searchOpenMeteo(query, signal) {
+  const data = await getJson(OPEN_METEO, { name: query.split(',')[0].trim(), count: 5, language: 'es' }, 8000, signal)
+  return (data.results ?? []).map((r) => ({
+    lat: r.latitude,
+    lon: r.longitude,
+    displayName: joinName(r.name, r.admin2, r.country_code === 'ES' ? null : r.country),
+  }))
+}
+
+let photonRetryAt = 0
+
+/** Sugerencias para el autocompletado. Lanza si no responde ningún buscador. */
 export async function suggestLocations(query, signal) {
-  const res = await fetch(`${BASE}/api/?${new URLSearchParams({ q: query, limit: 5 })}`, { signal })
-  if (!res.ok) throw new Error(`Photon ${res.status}`)
-  return ((await res.json()).features ?? []).map(toLocation)
+  if (Date.now() > photonRetryAt) {
+    try {
+      return await searchPhoton(query, signal)
+    } catch (err) {
+      if (signal?.aborted) throw err
+      photonRetryAt = Date.now() + 5 * 60_000
+    }
+  }
+  return searchOpenMeteo(query, signal)
 }
 
 /** Mejor resultado para un texto escrito a mano. */
@@ -25,22 +57,27 @@ export async function searchLocation(query) {
   } catch {
     throw new Error('El buscador de lugares no responde. Prueba otra vez en unos segundos.')
   }
-  if (!found.length) throw new Error(`No encontramos "${query}". Prueba a añadir la provincia.`)
+  if (!found.length) throw new Error(`No encontramos "${query}". Revisa el nombre o elige una localidad cercana.`)
   return found[0]
 }
 
 const nameCache = new Map()
+let nextSlot = 0
 
-/** Nombre de la localidad más cercana, o null si no se puede saber. */
-export async function reverseGeocode(lat, lon) {
+/**
+ * Municipio de una coordenada, o null si no se puede saber.
+ * Nominatim admite una petición por segundo: las llamadas se espacian aquí.
+ */
+export async function reverseGeocode(lat, lon, isStale = () => false) {
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`
   if (nameCache.has(key)) return nameCache.get(key)
+  const wait = nextSlot - Date.now()
+  nextSlot = Math.max(Date.now(), nextSlot) + 1100
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+  if (isStale()) return null
   try {
-    const res = await fetch(`${BASE}/reverse?${new URLSearchParams({ lat, lon })}`)
-    if (!res.ok) return null
-    const p = (await res.json()).features?.[0]?.properties
-    const isPlace = p?.osm_key === 'place'
-    const name = p?.city || (isPlace && p.name) || p?.county || null
+    const { address: a } = await getJson(NOMINATIM, { lat, lon, format: 'jsonv2', zoom: 10, 'accept-language': 'es' }, 8000)
+    const name = a?.city || a?.town || a?.village || a?.municipality || a?.county || null
     nameCache.set(key, name)
     return name
   } catch {

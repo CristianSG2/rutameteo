@@ -30,7 +30,7 @@ function interpolate(xs, ys, x) {
  */
 export async function getRoute(waypoints) {
   const coords = waypoints.map(({ lat, lon }) => `${lon},${lat}`).join(';')
-  const res = await fetch(`${OSRM}/${coords}?overview=full&geometries=geojson&annotations=duration,distance`)
+  const res = await fetch(`${OSRM}/${coords}?overview=full&geometries=geojson&annotations=duration,distance`, { signal: AbortSignal.timeout(20000) })
   const data = await res.json().catch(() => null)
   if (data?.code === 'NoRoute') throw new Error('No hay ruta por carretera entre esos lugares.')
   if (!res.ok || data?.code !== 'Ok') {

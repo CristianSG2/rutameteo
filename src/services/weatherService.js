@@ -26,7 +26,7 @@ export async function fetchHourly(points, from, to) {
   })
   let res
   try {
-    res = await fetch(`${BASE_URL}?${params}`)
+    res = await fetch(`${BASE_URL}?${params}`, { signal: AbortSignal.timeout(20000) })
   } catch {
     res = null
   }
