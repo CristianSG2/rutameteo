@@ -57,7 +57,7 @@ defineExpose({ load, setDeparture })
 </script>
 
 <template>
-  <form class="form" @submit.prevent="submit">
+  <form class="form" :class="{ 'form--stops': places.length > 2, 'form--long': places.length > 3 }" @submit.prevent="submit">
     <ol class="places">
       <li v-for="(p, i) in places" :key="p.id" class="place">
         <span class="place__node" :class="{ 'place__node--end': i === places.length - 1 }" aria-hidden="true" />
@@ -93,57 +93,97 @@ defineExpose({ load, setDeparture })
 </template>
 
 <style lang="scss" scoped>
-.form { display: flex; flex-direction: column; gap: 18px; }
+@use '../assets/styles/mixins' as *;
 
-.places { list-style: none; display: flex; flex-direction: column; gap: 14px; }
+// Móvil: todo en vertical. Tableta: los lugares arriba. Escritorio: una barra.
+@mixin stacked {
+  grid-template: 'places places places' auto 'when tools submit' auto 'when range submit' auto / 290px 1fr auto;
+  gap: 2px 24px; align-items: end;
+}
+.form {
+  display: grid; grid-template: 'places' auto 'tools' auto 'when' auto 'range' auto 'submit' auto / minmax(0, 1fr); gap: 18px;
+  @include tablet { @include stacked; }
+}
+.form:not(.form--stops) {
+  @include desktop {
+    grid-template: 'places when submit' auto 'tools range .' auto / minmax(0, 1fr) 290px auto;
+    gap: 4px 22px;
+  }
+}
+// Con paradas, los lugares ocupan la fila entera; en pantallas anchas cabe una sola sin apretar
+.form--stops:not(.form--long) {
+  @media (min-width: 1400px) {
+    grid-template: 'places when submit' auto 'tools range .' auto / minmax(0, 1fr) 290px auto;
+    gap: 4px 22px;
+  }
+}
+
+.places {
+  grid-area: places; min-width: 0; list-style: none; display: flex; flex-direction: column; gap: 14px;
+  @include tablet { flex-direction: row; gap: 18px; }
+}
 .place {
   position: relative; display: flex; align-items: flex-end; gap: 14px;
+  @include tablet { flex: 1; min-width: 0; gap: 9px; }
   // La carretera que une los puntos
   &:not(:last-child)::before {
     content: ''; position: absolute; left: 7px; top: 47px; bottom: -28px; width: 2px;
-    background: repeating-linear-gradient(#fff 0 7px, transparent 7px 13px);
+    background: repeating-linear-gradient(var(--ink) 0 7px, transparent 7px 13px);
+    @include tablet { display: none; }
   }
 }
 .place__node {
   flex: none; width: 16px; height: 16px; margin-bottom: 12px;
-  border: 3px solid #fff; border-radius: 50%;
-  &--end { background: #fff; }
+  border: 3px solid var(--ink); border-radius: 50%;
+  @include tablet { width: 13px; height: 13px; margin-bottom: 11px; }
+  &--end { background: var(--ink); }
 }
 
 .icon-btn {
   flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px;
-  svg { width: 18px; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; }
-  &:hover { background: var(--sign-deep); }
+  @include tablet { width: 32px; margin-left: -6px; }
+  svg { width: 16px; stroke: var(--ink); stroke-width: 2.5; stroke-linecap: round; }
+  &:hover { background: var(--panel-alt); }
 }
 
-.tools { display: flex; gap: 20px; padding-left: 30px; margin-top: -6px; }
+.tools {
+  grid-area: tools; display: flex; gap: 20px; padding-left: 30px; margin-top: -6px;
+  @include tablet { padding: 0; margin: 0; }
+}
 .link-btn {
-  min-height: 32px; font-weight: 600; text-decoration: underline;
-  text-decoration-color: rgb(255 255 255 / 0.4); text-underline-offset: 4px;
-  &:hover { text-decoration-color: #fff; }
+  min-height: 32px; font-weight: 600; white-space: nowrap; text-decoration: underline;
+  text-decoration-color: var(--line); text-decoration-thickness: 2px; text-underline-offset: 4px;
+  &:hover { text-decoration-color: currentColor; }
 }
 
-.when { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; }
+.when { grid-area: when; display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; }
 .field {
   min-width: 0;
-  span { display: block; font-size: 14px; color: var(--sign-soft); margin-bottom: 4px; }
+  span { display: block; font-size: 14px; color: var(--ink-soft); margin-bottom: 4px; }
   input {
-    width: 100%; height: 44px; padding: 0 10px; color: #fff; color-scheme: dark; font-weight: 600;
-    background: var(--sign-deep); border: 0; border-radius: 6px;
+    width: 100%; height: 44px; padding: 0 10px; font-weight: 600;
+    background: var(--panel-alt); border: 0; border-radius: 6px;
+    @include tablet { height: 40px; }
   }
 }
 
 .range {
-  display: block;
-  span { color: var(--sign-soft); font-size: 14px; }
-  strong { color: #fff; font-size: 16px; }
-  input { display: block; width: 100%; height: 28px; accent-color: #fff; cursor: pointer; }
+  grid-area: range; display: block; white-space: nowrap;
+  @include tablet { display: flex; align-items: center; gap: 12px; min-height: 32px; }
+  span { color: var(--ink-soft); font-size: 14px; }
+  strong { display: inline-block; min-width: 3.6em; color: var(--ink); font-size: 16px; }
+  input {
+    display: block; width: 100%; min-width: 0; height: 28px; accent-color: var(--ink); cursor: pointer;
+    @include tablet { flex: 1; max-width: 160px; }
+  }
 }
 
 .submit {
-  min-height: 52px; background: #fff; color: #0a4a9e; border-radius: 8px;
-  font-size: 19px; font-weight: 800;
-  &:hover:not(:disabled) { background: #dfeafa; }
+  grid-area: submit; min-height: 52px; padding: 2px 22px 0; background: var(--mark); color: #1a2027; border-radius: 8px;
+  font-size: 19px; font-weight: 800; white-space: nowrap;
+  @include tablet { min-height: 40px; font-size: 17px; }
+  &:hover:not(:disabled) { background: #ffdb57; }
+  &:focus-visible { outline-color: var(--ink); }
   &:active:not(:disabled) { transform: translateY(1px); }
   &:disabled { opacity: 0.6; cursor: progress; }
 }

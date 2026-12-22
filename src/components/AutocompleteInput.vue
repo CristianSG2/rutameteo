@@ -98,23 +98,26 @@ onUnmounted(close)
 </template>
 
 <style lang="scss" scoped>
+@use '../assets/styles/mixins' as *;
+
 .ac { position: relative; flex: 1; min-width: 0; }
 
-.ac__label { display: block; font-size: 14px; color: var(--sign-soft); }
+.ac__label { display: block; font-size: 14px; color: var(--ink-soft); }
 
 .ac__input {
   width: 100%; height: 40px;
-  background: none; border: 0; border-bottom: 2px solid rgb(255 255 255 / 0.35); border-radius: 0;
-  color: #fff; font-size: 23px; font-weight: 700; letter-spacing: -0.01em;
-  text-overflow: ellipsis;
-  &::placeholder { color: rgb(255 255 255 / 0.45); font-weight: 500; }
-  &:focus { outline: none; border-bottom-color: var(--mark); }
+  background: none; border: 0; border-bottom: 2px solid var(--line); border-radius: 0;
+  font-size: 23px; font-weight: 700; letter-spacing: -0.01em; text-overflow: ellipsis;
+  @include tablet { height: 36px; font-size: 19px; }
+  &::placeholder { color: var(--ink-soft); opacity: 1; font-weight: 500; }
+  &:focus { outline: none; border-bottom-color: var(--mark-line); }
 }
 
 .ac__list {
-  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0;
+  position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 100%;
+  @include tablet { width: max-content; max-width: 420px; }
   background: var(--panel); color: var(--ink);
-  border-radius: 8px; overflow: hidden; list-style: none;
+  border: 1px solid var(--line); border-radius: 8px; overflow: hidden; list-style: none;
   box-shadow: 0 10px 28px rgb(0 20 50 / 0.35);
 }
 .ac__option {

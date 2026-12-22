@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import RouteForm from '../components/RouteForm.vue'
 import MapView from '../components/MapView.vue'
 import RouteVerdict from '../components/RouteVerdict.vue'
@@ -23,6 +23,16 @@ const EXAMPLES = [
   [{ name: 'Sevilla', lat: 37.3891, lon: -5.9845 }, { name: 'Valencia', lat: 39.4699, lon: -0.3763 }],
 ]
 
+// ¿La ruta es más alta que ancha? Los grados de longitud encogen con la latitud
+const isTall = computed(() => {
+  if (!plan.value) return false
+  const path = plan.value.points.flatMap((p) => p.path)
+  const lats = path.map((p) => p[0])
+  const lons = path.map((p) => p[1])
+  const span = (v) => v.reduce((a, b) => Math.max(a, b)) - v.reduce((a, b) => Math.min(a, b))
+  return span(lats) > 1.1 * span(lons) * Math.cos((lats[0] * Math.PI) / 180)
+})
+
 onMounted(() => { if (shared) search(shared) })
 
 watch(departure, (ts) => form.value?.setDeparture(ts))
@@ -37,16 +47,16 @@ watch(status, async (s) => {
 
 <template>
   <div class="home">
-    <aside class="sign">
-      <div class="sign__board">
-        <h1 class="sign__logo">rutameteo</h1>
-        <p class="sign__tagline">El tiempo en cada punto de tu viaje, a la hora a la que pasas.</p>
-        <RouteForm ref="form" :loading="status === 'loading'" :initial="shared" @search="search" />
-        <p v-if="status === 'error'" class="sign__error" role="alert">{{ error }}</p>
+    <header class="top">
+      <div class="top__brand">
+        <h1 class="top__logo">rutameteo</h1>
+        <p class="top__tagline">El tiempo en cada punto de tu viaje, a la hora a la que pasas.</p>
       </div>
-    </aside>
+      <RouteForm ref="form" :loading="status === 'loading'" :initial="shared" @search="search" />
+      <p v-if="status === 'error'" class="top__error" role="alert">{{ error }}</p>
+    </header>
 
-    <main class="content">
+    <main class="content" :class="{ 'content--tall': isTall }">
       <div class="content__map">
         <MapView :forecast="forecast" :selected="selected" :route-key="plan" @select="selected = $event" />
         <div v-if="status === 'loading'" class="notice" role="status">
@@ -74,30 +84,51 @@ watch(status, async (s) => {
 
 .home {
   display: flex; flex-direction: column; min-height: 100%;
-  @include tablet { flex-direction: row; height: 100%; }
+  @include tablet { height: 100%; }
 }
 
-.sign {
-  flex: none; padding: 7px; background: var(--sign); color: #fff;
-  @include tablet { width: 350px; overflow-y: auto; }
-  @include desktop { width: 384px; }
+.top {
+  position: relative; z-index: 10; flex: none; padding: 18px 16px 22px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+  @include tablet { padding: 14px 20px 12px; }
+  @include desktop { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 30px; align-items: center; }
 }
-// Filete blanco de las señales de autopista
-.sign__board {
-  min-height: 100%; padding: 22px 20px 24px; border: 3px solid #fff; border-radius: 14px;
-  @include desktop { padding: 26px 26px 28px; }
+.top__brand {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 20px;
+  @include tablet { margin-bottom: 10px; }
+  @include desktop { margin: 0; }
 }
-.sign__logo { font-size: 38px; font-weight: 900; line-height: 1; letter-spacing: -0.035em; }
-.sign__tagline { margin: 6px 0 26px; color: var(--sign-soft); line-height: 1.35; text-wrap: balance; }
-.sign__error { margin-top: 16px; padding: 12px 14px; background: #fff; color: #a50d25; border-radius: 8px; font-weight: 600; line-height: 1.35; }
+// El logo es una señal de autopista, con su filete blanco
+.top__logo {
+  flex: none; padding: 13px 16px 8px; background: var(--sign); color: #fff; border-radius: 10px;
+  box-shadow: inset 0 0 0 3px var(--sign), inset 0 0 0 5px #fff;
+  font-size: 27px; font-weight: 900; line-height: 1; letter-spacing: -0.03em;
+}
+.top__tagline {
+  color: var(--ink-soft); font-size: 15px; line-height: 1.3; text-wrap: balance;
+  @include desktop { display: none; }
+}
+.top__error {
+  margin-top: 14px; padding: 10px 14px; border: 2px solid var(--alert); border-radius: 8px; font-weight: 600; line-height: 1.35;
+  @include desktop { grid-column: 1 / -1; }
+}
 
 .content {
   flex: 1; min-width: 0; display: flex; flex-direction: column;
-  @include tablet { overflow-y: auto; }
+  @include tablet { min-height: 0; overflow-y: auto; }
 }
 .content__map {
   position: relative; height: 340px; flex: none; order: 1;
   @include tablet { order: 0; flex: 1 0 280px; height: auto; }
+}
+// Rutas más altas que anchas: el mapa necesita altura, no anchura
+.content--tall {
+  .content__map { height: min(500px, 75svh); }
+  @include tablet {
+    display: grid; grid-template: minmax(0, 1fr) / minmax(300px, 36%) minmax(0, 1fr); overflow: hidden;
+    .content__map { height: auto; }
+    .results { overflow-y: auto; border-top: 0; border-left: 1px solid var(--line); }
+  }
 }
 
 .notice {
@@ -112,7 +143,7 @@ watch(status, async (s) => {
 }
 @keyframes drive { to { background-position-x: -20px; } }
 .notice--examples {
-  flex-wrap: wrap; gap: 6px 18px; font-size: 16px; font-weight: 500;
+  flex-wrap: wrap; gap: 6px 18px; max-width: 620px; font-size: 16px; font-weight: 500;
   p { width: 100%; color: var(--ink-soft); }
   button {
     min-height: 34px; font-weight: 800; text-align: left; text-decoration: underline; text-decoration-color: var(--mark);
@@ -121,10 +152,10 @@ watch(status, async (s) => {
   }
 }
 
-.results { flex: none; background: var(--panel); border-top: 1px solid var(--line); }
+.results { flex: none; min-width: 0; container-type: inline-size; background: var(--panel); border-top: 1px solid var(--line); }
 .results__head {
   display: grid; gap: 20px; padding: 20px 16px 16px; border-bottom: 1px solid var(--line);
   @include tablet { padding: 18px 20px 12px; }
-  @include desktop { grid-template-columns: 1fr minmax(380px, 0.8fr); gap: 36px; }
+  @container (min-width: 860px) { grid-template-columns: 1fr minmax(380px, 0.8fr); gap: 36px; }
 }
 </style>

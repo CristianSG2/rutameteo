@@ -73,7 +73,11 @@ function fit() {
 }
 
 onMounted(() => {
-  map = L.map(el.value, { center: [40.2, -3.7], zoom: 6, zoomControl: false, zoomSnap: 0.25 })
+  map = L.map(el.value, {
+    center: [40.2, -3.7], zoom: 6, zoomControl: false, zoomSnap: 0.25,
+    // Con el dedo, un toque desplaza la página y dos mueven el mapa
+    dragging: !matchMedia('(pointer: coarse)').matches,
+  })
   L.control.zoom({ position: 'topright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(map)
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',

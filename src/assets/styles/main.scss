@@ -1,11 +1,10 @@
-// Paleta: señalética de autopista. El azul es la señal, el asfalto es la ruta
-// y el amarillo se reserva para lo que está seleccionado o recomendado.
+// Paleta: señalética de autopista. El azul es la señal (logo, origen y destino),
+// el asfalto es la ruta y el amarillo es la acción principal y lo elegido.
 :root {
   color-scheme: light;
   --sign: #0a4a9e;
-  --sign-deep: #083c82;
-  --sign-soft: #bfd4ef;
   --mark: #ffcf24;
+  --mark-line: #1a2027; // foco: el amarillo no contrasta sobre blanco
   --alert: #c8102e;
 
   --ground: #e8edf2;
@@ -29,7 +28,7 @@
   :root {
     color-scheme: dark;
     --sign: #0b4590;
-    --sign-deep: #083670;
+    --mark-line: #ffcf24;
     --ground: #12171d;
     --panel: #1a2128;
     --panel-alt: #232c35;
@@ -62,7 +61,7 @@ button, input { font: inherit; color: inherit; }
 button { background: none; border: 0; cursor: pointer; }
 a { color: inherit; }
 
-:focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--mark-line); outline-offset: 2px; }
 
 .sr-only {
   position: absolute; width: 1px; height: 1px;
