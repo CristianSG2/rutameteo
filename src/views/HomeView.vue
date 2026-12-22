@@ -63,7 +63,7 @@ watch(status, async (s) => {
       <p v-if="status === 'error'" class="top__error" role="alert">{{ error }}</p>
     </header>
 
-    <main class="content" :class="{ 'content--tall': isTall }">
+    <main class="content" :class="{ 'content--tall': isTall, 'content--empty': !plan }">
       <div class="content__map">
         <MapView :forecast="forecast" :selected="selected" :route-key="plan" @select="selected = $event" />
         <div v-if="status === 'loading'" class="notice" role="status">
@@ -128,6 +128,8 @@ watch(status, async (s) => {
   position: relative; height: 340px; flex: none; order: 1;
   @include tablet { order: 0; flex: 1 0 280px; height: auto; }
 }
+// Sin ruta todavía, el mapa llena lo que quede de pantalla
+.content--empty .content__map { flex: 1 0 340px; height: auto; }
 // Rutas más altas que anchas: el mapa necesita altura, no anchura
 .content--tall {
   .content__map { height: min(500px, 75svh); }
@@ -150,6 +152,7 @@ watch(status, async (s) => {
 }
 @keyframes drive { to { background-position-x: -20px; } }
 .notice--examples {
+  @media (max-width: 819px) { display: none; } // en estrecho tapan el mapa
   flex-wrap: wrap; gap: 6px 18px; max-width: 620px; font-size: 16px; font-weight: 500;
   p { width: 100%; color: var(--ink-soft); }
   button {
