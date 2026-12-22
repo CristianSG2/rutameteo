@@ -30,7 +30,7 @@ const current = computed(() => props.options.find((o) => o.departure === props.m
         :key="o.departure"
         type="button"
         class="hour"
-        :class="{ 'hour--current': o.departure === modelValue, 'hour--best': o.departure === best?.departure }"
+        :class="{ 'hour--current': o.departure === modelValue, 'hour--best': o.departure === best?.departure, 'hour--minor': new Date(o.departure * 1000).getHours() % 3 }"
         :aria-pressed="o.departure === modelValue"
         :aria-label="describe(o)"
         :title="describe(o)"
@@ -55,6 +55,7 @@ const current = computed(() => props.options.find((o) => o.departure === props.m
 </template>
 
 <style lang="scss" scoped>
+.hours { container-type: inline-size; }
 .hours__title { font-size: 17px; font-weight: 800; }
 .hours__bars { display: flex; margin-top: 6px; }
 .hour { flex: 1; min-width: 0; padding: 4px 1px 2px; border-radius: 5px; }
@@ -78,6 +79,10 @@ const current = computed(() => props.options.find((o) => o.departure === props.m
 .hour--current {
   background: var(--mark);
   .hour__label { color: #1a2027; font-weight: 800; }
+}
+// Sin sitio para las 24 etiquetas: una de cada tres, más la elegida y la mejor
+@container (max-width: 520px) {
+  .hour--minor:not(.hour--current, .hour--best) .hour__label { visibility: hidden; }
 }
 .hours__text { margin-top: 6px; font-size: 15px; color: var(--ink-soft); min-height: 2.8em; }
 .hours__best {

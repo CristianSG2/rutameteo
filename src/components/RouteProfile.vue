@@ -124,7 +124,7 @@ $name: 38px; $time: 22px; $icon: 42px; $temp: 62px; $rain: 58px; $road: 30px; $r
 }
 .col__name {
   height: $name - 4px; margin: 4px 4px 0; line-height: 17px; font-size: 14px; font-weight: 600; overflow: hidden;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; hyphens: auto; overflow-wrap: break-word;
 }
 .col--origin, .col--destination, .col--stop { .col__name { font-weight: 800; } }
 .col__time { height: $time; padding-top: 3px; color: var(--ink-soft); }

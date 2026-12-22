@@ -128,6 +128,6 @@ export function bestDeparture(options, base) {
   const lowest = Math.min(...options.map((o) => o.cost))
   if (current.cost - lowest <= 0.25) return null
   return options
-    .filter((o) => o.cost <= lowest + 0.05)
+    .filter((o) => o.cost <= lowest + 0.01)
     .reduce((a, b) => (Math.abs(b.departure - base) < Math.abs(a.departure - base) ? b : a))
 }

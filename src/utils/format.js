@@ -17,5 +17,5 @@ export const formatVisibility = (m) => {
 export function formatDuration(s) {
   const min = Math.round(s / 60)
   const h = Math.floor(min / 60)
-  return h ? `${h} h ${min % 60} min` : `${min} min`
+  return h ? `${h}\u00a0h ${min % 60}\u00a0min` : `${min} min`
 }
