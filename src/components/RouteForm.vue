@@ -1,327 +1,150 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { computed, ref } from 'vue'
 import AutocompleteInput from './AutocompleteInput.vue'
+import { FORECAST_DAYS } from '../services/weatherService.js'
 
-defineProps({ loading: { type: Boolean, default: false } })
+const props = defineProps({
+  loading: { type: Boolean, default: false },
+  initial: { type: Object, default: null },
+})
 const emit = defineEmits(['search'])
 
-// ── Text state ─────────────────────────────────────────────────────────────
-const origin      = ref('')
-const destination = ref('')
-const stops       = ref([])   // [{ id, value, coords: null|{lat,lon} }]
-let stopIdCounter = 0
-
-// ── Pre-geocoded coords (set when user picks from autocomplete) ─────────────
-const originCoords      = ref(null)  // {lat, lon} | null
-const destinationCoords = ref(null)  // {lat, lon} | null
-
-// ── Date / time ────────────────────────────────────────────────────────────
-const now = new Date()
 const pad = (n) => String(n).padStart(2, '0')
-const defaultDate = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-const defaultTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+const toDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+const toTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`
 
-const departureDate = ref(defaultDate)
-const departureTime = ref(defaultTime)
-const intervalKm    = ref(30)
+let nextId = 0
+const place = (p) => ({ id: nextId++, value: { name: p?.name ?? '', lat: p?.lat ?? null, lon: p?.lon ?? null } })
 
-// ── Stops helpers ──────────────────────────────────────────────────────────
-function addStop() {
-  stops.value.push({ id: ++stopIdCounter, value: '', coords: null })
-}
-function removeStop(id) {
-  stops.value = stops.value.filter((s) => s.id !== id)
-}
+const places = ref((props.initial?.places ?? [null, null]).map(place))
+const start = new Date(props.initial?.departure ? props.initial.departure * 1000 : Date.now())
+const date = ref(toDate(start))
+const time = ref(toTime(start))
+const intervalKm = ref(props.initial?.intervalKm ?? 30)
+const minDate = toDate(new Date())
+const maxDate = toDate(new Date(Date.now() + (FORECAST_DAYS - 2) * 86400000))
 
-// ── Location selection handlers ────────────────────────────────────────────
-// Called with {lat,lon,displayName} on autocomplete pick, or null on manual edit
-function onOriginSelect(loc) {
-  originCoords.value = loc ? { lat: loc.lat, lon: loc.lon } : null
-}
-function onDestinationSelect(loc) {
-  destinationCoords.value = loc ? { lat: loc.lat, lon: loc.lon } : null
-}
-function onStopSelect(id, loc) {
-  const stop = stops.value.find((s) => s.id === id)
-  if (stop) stop.coords = loc ? { lat: loc.lat, lon: loc.lon } : null
-}
+const labelFor = (i) => (i === 0 ? 'Origen' : i === places.value.length - 1 ? 'Destino' : 'Parada')
+const departure = computed(() => Math.floor(new Date(`${date.value}T${time.value}`).getTime() / 1000))
 
-// ── Interval ───────────────────────────────────────────────────────────────
-function dec() { if (intervalKm.value > 20)  intervalKm.value -= 10 }
-function inc() { if (intervalKm.value < 100) intervalKm.value += 10 }
+const addStop = () => places.value.splice(-1, 0, place())
+const removeStop = (i) => places.value.splice(i, 1)
+const reverse = () => places.value.reverse()
 
-// ── Submit ─────────────────────────────────────────────────────────────────
-const departureTimestamp = computed(() => {
-  const dt = new Date(`${departureDate.value}T${departureTime.value}:00`)
-  return Math.floor(dt.getTime() / 1000)
-})
-
-function handleSubmit() {
-  if (!origin.value.trim() || !destination.value.trim()) return
-
+function submit() {
+  const filled = places.value.map((p) => ({ ...p.value, name: p.value.name.trim() }))
+  const last = filled.length - 1
+  if (!filled[0].name || !filled[last].name || !departure.value) return
   emit('search', {
-    origin:             origin.value.trim(),
-    originCoords:       originCoords.value,        // coords or null (geocode on demand)
-    stops:              stops.value
-                          .filter((s) => s.value.trim())
-                          .map((s) => ({ text: s.value.trim(), coords: s.coords })),
-    destination:        destination.value.trim(),
-    destinationCoords:  destinationCoords.value,
-    departureTimestamp: departureTimestamp.value,
-    intervalKm:         intervalKm.value,
+    places: filled.filter((p, i) => p.name || i === 0 || i === last),
+    departure: departure.value,
+    intervalKm: intervalKm.value,
   })
 }
+
+function load(names) {
+  places.value = names.map(place)
+  submit()
+}
+/** Refleja en el formulario la hora elegida en la comparativa. */
+function setDeparture(ts) {
+  if (ts === departure.value) return
+  const d = new Date(ts * 1000)
+  date.value = toDate(d)
+  time.value = toTime(d)
+}
+defineExpose({ load, setDeparture })
 </script>
 
 <template>
-  <form class="route-form" @submit.prevent="handleSubmit">
-
-    <!-- ── BLOQUE RUTA ─────────────────────────────────────────────────── -->
-    <section class="form-block">
-      <div class="form-block__heading">Ruta</div>
-
-      <div class="form-field">
-        <label class="form-label">Origen</label>
+  <form class="form" @submit.prevent="submit">
+    <ol class="places">
+      <li v-for="(p, i) in places" :key="p.id" class="place">
+        <span class="place__node" :class="{ 'place__node--end': i === places.length - 1 }" aria-hidden="true" />
         <AutocompleteInput
-          v-model="origin"
-          placeholder="Ciudad de origen"
-          dot-color="var(--app-amber)"
-          :required="true"
-          @select-location="onOriginSelect"
+          v-model="p.value"
+          :label="labelFor(i)"
+          :placeholder="i === 0 ? '¿Desde dónde?' : i === places.length - 1 ? '¿A dónde?' : '¿Por dónde?'"
+          :required="i === 0 || i === places.length - 1"
         />
-      </div>
+        <button v-if="i > 0 && i < places.length - 1" type="button" class="icon-btn" aria-label="Quitar parada" @click="removeStop(i)">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+        </button>
+      </li>
+    </ol>
 
-      <div v-if="stops.length" class="stops-list">
-        <div v-for="stop in stops" :key="stop.id" class="stop-row">
-          <AutocompleteInput
-            v-model="stop.value"
-            placeholder="Parada intermedia"
-            dot-color="var(--app-muted)"
-            @select-location="(loc) => onStopSelect(stop.id, loc)"
-          />
-          <button
-            type="button"
-            class="btn-remove"
-            @click="removeStop(stop.id)"
-            aria-label="Eliminar parada"
-          >×</button>
-        </div>
-      </div>
+    <div class="tools">
+      <button type="button" class="link-btn" @click="addStop">Añadir parada</button>
+      <button type="button" class="link-btn" @click="reverse">Invertir ruta</button>
+    </div>
 
-      <button type="button" class="btn-add-stop" @click="addStop">
-        <span class="btn-add-stop__icon">+</span>Añadir parada
-      </button>
+    <div class="when">
+      <label class="field"><span>Día de salida</span><input v-model="date" type="date" required :min="minDate" :max="maxDate" /></label>
+      <label class="field"><span>Hora</span><input v-model="time" type="time" required /></label>
+    </div>
 
-      <div class="form-field">
-        <label class="form-label">Destino</label>
-        <AutocompleteInput
-          v-model="destination"
-          placeholder="Ciudad de destino"
-          dot-color="var(--app-blue)"
-          :required="true"
-          @select-location="onDestinationSelect"
-        />
-      </div>
-    </section>
+    <label class="range">
+      <span>Mirar el tiempo cada <strong>{{ intervalKm }} km</strong></span>
+      <input v-model.number="intervalKm" type="range" min="20" max="100" step="10" />
+    </label>
 
-    <!-- ── BLOQUE SALIDA ───────────────────────────────────────────────── -->
-    <section class="form-block">
-      <div class="form-block__heading">Salida</div>
-      <div class="form-row">
-        <div class="form-field form-field--half">
-          <label class="form-label">Fecha</label>
-          <input v-model="departureDate" type="date" />
-        </div>
-        <div class="form-field form-field--half">
-          <label class="form-label">Hora</label>
-          <input v-model="departureTime" type="time" />
-        </div>
-      </div>
-    </section>
-
-    <!-- ── BLOQUE TRAMOS ───────────────────────────────────────────────── -->
-    <section class="form-block">
-      <div class="form-block__heading">Tramos</div>
-      <div class="form-field">
-        <label class="form-label">Consultar el tiempo cada</label>
-        <div class="interval-control">
-          <button
-            type="button"
-            class="btn-interval"
-            :disabled="intervalKm <= 20"
-            @click="dec"
-            aria-label="Reducir intervalo"
-          >−</button>
-          <span class="interval-value">{{ intervalKm }} km</span>
-          <button
-            type="button"
-            class="btn-interval"
-            :disabled="intervalKm >= 100"
-            @click="inc"
-            aria-label="Aumentar intervalo"
-          >+</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ── SUBMIT ─────────────────────────────────────────────────────── -->
-    <button type="submit" class="btn-submit" :disabled="loading">
-      {{ loading ? 'Calculando…' : 'Ver el tiempo en la ruta' }}
-    </button>
-
+    <button type="submit" class="submit" :disabled="loading">{{ loading ? 'Calculando' : 'Ver el tiempo en la ruta' }}</button>
   </form>
 </template>
 
 <style lang="scss" scoped>
-@use '../assets/styles/variables' as *;
+.form { display: flex; flex-direction: column; gap: 18px; }
 
-.route-form {
-  display: flex;
-  flex-direction: column;
-  padding-bottom: 24px;
-}
-
-// ── Blocks ─────────────────────────────────────────────────────────────────
-.form-block {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px 20px 0;
-
-  & + & {
-    padding-top: 20px;
-    border-top: 1px solid var(--app-border);
-    margin-top: 20px;
-  }
-
-  &__heading {
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--app-muted);
+.places { list-style: none; display: flex; flex-direction: column; gap: 14px; }
+.place {
+  position: relative; display: flex; align-items: flex-end; gap: 14px;
+  // La carretera que une los puntos
+  &:not(:last-child)::before {
+    content: ''; position: absolute; left: 7px; top: 47px; bottom: -28px; width: 2px;
+    background: repeating-linear-gradient(#fff 0 7px, transparent 7px 13px);
   }
 }
-
-.form-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-
-  &--half { flex: 1; }
+.place__node {
+  flex: none; width: 16px; height: 16px; margin-bottom: 12px;
+  border: 3px solid #fff; border-radius: 50%;
+  &--end { background: #fff; }
 }
 
-.form-row {
-  display: flex;
-  gap: 10px;
+.icon-btn {
+  flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 8px;
+  svg { width: 18px; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; }
+  &:hover { background: var(--sign-deep); }
 }
 
-.form-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--app-muted);
+.tools { display: flex; gap: 20px; padding-left: 30px; margin-top: -6px; }
+.link-btn {
+  min-height: 32px; font-weight: 600; text-decoration: underline;
+  text-decoration-color: rgb(255 255 255 / 0.4); text-underline-offset: 4px;
+  &:hover { text-decoration-color: #fff; }
 }
 
-// ── Stops ──────────────────────────────────────────────────────────────────
-.stops-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: -4px;
+.when { display: grid; grid-template-columns: 1.25fr 1fr; gap: 12px; }
+.field {
+  min-width: 0;
+  span { display: block; font-size: 14px; color: var(--sign-soft); margin-bottom: 4px; }
+  input {
+    width: 100%; height: 44px; padding: 0 10px; color: #fff; color-scheme: dark; font-weight: 600;
+    background: var(--sign-deep); border: 0; border-radius: 6px;
+  }
 }
 
-.stop-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.range {
+  display: block;
+  span { color: var(--sign-soft); font-size: 14px; }
+  strong { color: #fff; font-size: 16px; }
+  input { display: block; width: 100%; height: 28px; accent-color: #fff; cursor: pointer; }
 }
 
-.btn-remove {
-  flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: $radius-base;
-  background: transparent;
-  color: var(--app-muted);
-  font-size: 18px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--app-border);
-  transition: color 0.15s, border-color 0.15s;
-
-  &:hover { color: var(--app-warn); border-color: var(--app-warn); }
-}
-
-.btn-add-stop {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--app-amber-dim);
-  color: var(--app-amber);
-  border: 1px dashed rgba(232, 160, 48, 0.35);
-  border-radius: $radius-base;
-  padding: 8px 12px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  transition: background 0.15s;
-  align-self: flex-start;
-
-  &:hover { background: rgba(232, 160, 48, 0.18); }
-  &__icon  { font-size: 16px; line-height: 1; }
-}
-
-// ── Interval ───────────────────────────────────────────────────────────────
-.interval-control {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.interval-value {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--app-text);
-  min-width: 60px;
-  text-align: center;
-}
-
-.btn-interval {
-  width: 34px;
-  height: 34px;
-  border-radius: $radius-base;
-  background: var(--app-card);
-  color: var(--app-text);
-  font-size: 20px;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--app-border);
-  transition: color 0.15s, border-color 0.15s;
-
-  &:hover:not(:disabled) { color: var(--app-amber); border-color: var(--app-amber); }
-  &:disabled { opacity: 0.3; cursor: not-allowed; }
-}
-
-// ── Submit ─────────────────────────────────────────────────────────────────
-.btn-submit {
-  margin: 24px 20px 0;
-  padding: 13px;
-  background: var(--app-amber);
-  color: #0b1220;
-  font-weight: 700;
-  font-size: 14px;
-  border-radius: $radius-base;
-  cursor: pointer;
-  border: none;
-  transition: opacity 0.15s, transform 0.1s;
-  letter-spacing: 0.01em;
-
-  &:hover:not(:disabled)  { opacity: 0.88; }
-  &:active:not(:disabled) { transform: scale(0.98); }
-  &:disabled { opacity: 0.45; cursor: not-allowed; }
+.submit {
+  min-height: 52px; background: #fff; color: #0a4a9e; border-radius: 8px;
+  font-size: 19px; font-weight: 800;
+  &:hover:not(:disabled) { background: #dfeafa; }
+  &:active:not(:disabled) { transform: translateY(1px); }
+  &:disabled { opacity: 0.6; cursor: progress; }
 }
 </style>

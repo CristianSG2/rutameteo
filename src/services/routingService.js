@@ -1,141 +1,107 @@
-const OSRM_BASE = 'https://router.project-osrm.org/route/v1/driving'
-const OSRM_TABLE = 'https://router.project-osrm.org/table/v1/driving'
+const OSRM = 'https://router.project-osrm.org/route/v1/driving'
 
-/**
- * Haversine distance in meters between two [lat, lon] points.
- */
-function haversineMeters([lat1, lon1], [lat2, lon2]) {
-  const R = 6371000
-  const toRad = (d) => (d * Math.PI) / 180
-  const dLat = toRad(lat2 - lat1)
-  const dLon = toRad(lon2 - lon1)
+/** Distancia en metros entre dos puntos [lat, lon]. */
+function haversine([lat1, lon1], [lat2, lon2]) {
+  const rad = (d) => (d * Math.PI) / 180
   const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2
-  return R * 2 * Math.asin(Math.sqrt(a))
+    Math.sin(rad(lat2 - lat1) / 2) ** 2 +
+    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2
+  return 12742000 * Math.asin(Math.sqrt(a))
+}
+
+/** Interpola ys en x, con xs creciente. */
+function interpolate(xs, ys, x) {
+  if (x <= xs[0]) return ys[0]
+  let lo = 0
+  let hi = xs.length - 1
+  if (x >= xs[hi]) return ys[hi]
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (xs[mid] <= x) lo = mid
+    else hi = mid
+  }
+  const span = xs[hi] - xs[lo]
+  return span ? ys[lo] + ((x - xs[lo]) / span) * (ys[hi] - ys[lo]) : ys[lo]
 }
 
 /**
- * Fetches a driving route from OSRM.
- *
- * @param {{ lat: number, lon: number }[]} waypoints  at least 2 entries
- * @returns {Promise<{ geometry: [number,number][], duration: number, distance: number }>}
+ * Pide la ruta a OSRM. `profile` guarda distancia y tiempo acumulados a lo largo
+ * del recorrido real, así las horas de paso respetan paradas y desvíos.
  */
 export async function getRoute(waypoints) {
-  if (waypoints.length < 2) throw new Error('At least 2 waypoints required')
-
-  // OSRM expects coordinates in lon,lat order
   const coords = waypoints.map(({ lat, lon }) => `${lon},${lat}`).join(';')
-  const url = `${OSRM_BASE}/${coords}?overview=full&geometries=geojson&steps=false`
+  const res = await fetch(`${OSRM}/${coords}?overview=full&geometries=geojson&annotations=duration,distance`)
+  const data = await res.json().catch(() => null)
+  if (data?.code === 'NoRoute') throw new Error('No hay ruta por carretera entre esos lugares.')
+  if (!res.ok || data?.code !== 'Ok') {
+    throw new Error('El servicio de rutas no responde. Prueba otra vez en unos segundos.')
+  }
+  return parseRoute(data.routes[0])
+}
 
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`OSRM error: ${res.status}`)
-
-  const data = await res.json()
-  if (data.code !== 'Ok') throw new Error(`OSRM: ${data.message || data.code}`)
-
-  const route = data.routes[0]
-  // GeoJSON coordinates are [lon, lat] — swap to [lat, lon] for Leaflet
-  const geometry = route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
-
+export function parseRoute(route) {
+  const profile = { distance: [0], duration: [0] }
+  const legEnds = []
+  let dist = 0
+  let time = 0
+  for (const leg of route.legs) {
+    // La suma de tramos no incluye giros ni cruces: se reparte la diferencia.
+    const { distance: ds, duration: ts } = leg.annotation
+    const raw = ts.reduce((a, b) => a + b, 0)
+    const scale = raw > 0 ? leg.duration / raw : 1
+    ds.forEach((d, i) => {
+      dist += d
+      time += ts[i] * scale
+      profile.distance.push(dist)
+      profile.duration.push(time)
+    })
+    legEnds.push(dist)
+  }
   return {
-    geometry,
-    duration: route.duration,   // seconds
-    distance: route.distance,   // meters
+    geometry: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+    distance: dist,
+    duration: route.duration,
+    profile,
+    legEnds,
   }
 }
 
 /**
- * Uses the OSRM Table API to get accurate travel durations (seconds) from
- * origin to each point in the list.
- *
- * @param {{ lat: number, lon: number }} origin
- * @param {{ lat: number, lon: number }[]} points
- * @returns {Promise<number[]>} durations[j] = seconds from origin to points[j]
+ * Reparte puntos de consulta cada `intervalKm`, más origen, paradas y destino.
+ * Cada punto incluye el trozo de geometría que representa (`path`).
  */
-async function getAccurateTravelTimes(origin, points) {
-  const coords = [origin, ...points]
-    .map((p) => `${p.lon},${p.lat}`)
-    .join(';')
-  const url = `${OSRM_TABLE}/${coords}?sources=0&annotations=duration`
+export function samplePoints(route, intervalKm) {
+  const { geometry, profile, legEnds, distance: total } = route
+  const step = intervalKm * 1000
+  const fixed = [0, ...legEnds]
+  const all = fixed.map((distance, i) => ({
+    distance,
+    role: i === 0 ? 'origin' : i === fixed.length - 1 ? 'destination' : 'stop',
+  }))
+  for (let d = step; d < total; d += step) {
+    // Evita puntos casi pegados a una parada o al destino
+    if (fixed.every((f) => Math.abs(f - d) > step * 0.4)) all.push({ distance: d, role: 'way' })
+  }
+  all.sort((a, b) => a.distance - b.distance)
 
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`OSRM Table error: ${res.status}`)
+  const cum = [0]
+  for (let i = 1; i < geometry.length; i++) cum.push(cum[i - 1] + haversine(geometry[i - 1], geometry[i]))
+  const scale = total ? cum[cum.length - 1] / total : 1
+  const lats = geometry.map((g) => g[0])
+  const lons = geometry.map((g) => g[1])
+  const at = (d) => [interpolate(cum, lats, d * scale), interpolate(cum, lons, d * scale)]
 
-  const data = await res.json()
-  if (data.code !== 'Ok') throw new Error(`OSRM Table: ${data.message || data.code}`)
-
-  // durations[0] is the row for source 0 (origin).
-  // Index 0 = origin→origin (0s), index j+1 = origin→points[j].
-  const row = data.durations[0]
-  return points.map((_, j) => row[j + 1])
-}
-
-/**
- * Samples points every `intervalKm` km along the route geometry, then
- * replaces the interpolated arrival times with accurate values from the
- * OSRM Table API.
- *
- * @param {[number,number][]} geometry       [lat,lon] array from getRoute()
- * @param {number}            departureTime  Unix timestamp in seconds
- * @param {number}            intervalKm     Spacing in km between samples
- * @param {number}            totalDuration  Total route duration in seconds (from OSRM)
- * @returns {Promise<{ lat: number, lon: number, estimatedArrival: number, distanceFromStart: number }[]>}
- */
-export async function getIntermediatePoints(geometry, departureTime, intervalKm, totalDuration) {
-  if (!geometry?.length) return []
-
-  const intervalM = intervalKm * 1000
-
-  // ── Step 1: sample geometric points along the polyline ────────────────────
-  const points = []
-  let accDist = 0
-  let nextTarget = intervalM
-
-  points.push({
-    lat: geometry[0][0],
-    lon: geometry[0][1],
-    estimatedArrival: departureTime,
-    distanceFromStart: 0,
-  })
-
-  for (let i = 1; i < geometry.length; i++) {
-    const segDist = haversineMeters(geometry[i - 1], geometry[i])
-    const prevAccDist = accDist
-    accDist += segDist
-
-    while (nextTarget <= accDist) {
-      const t = segDist > 0 ? (nextTarget - prevAccDist) / segDist : 0
-      points.push({
-        lat: geometry[i - 1][0] + t * (geometry[i][0] - geometry[i - 1][0]),
-        lon: geometry[i - 1][1] + t * (geometry[i][1] - geometry[i - 1][1]),
-        estimatedArrival: 0,   // filled in step 2
-        distanceFromStart: nextTarget,
-      })
-      nextTarget += intervalM
+  return all.map((p, i) => {
+    const from = i ? (all[i - 1].distance + p.distance) / 2 : 0
+    const to = i < all.length - 1 ? (p.distance + all[i + 1].distance) / 2 : total
+    const inner = geometry.filter((_, k) => cum[k] > from * scale && cum[k] < to * scale)
+    const [lat, lon] = at(p.distance)
+    return {
+      ...p,
+      lat,
+      lon,
+      offset: interpolate(profile.distance, profile.duration, p.distance),
+      path: [at(from), ...inner, at(to)],
     }
-  }
-
-  const lastP = geometry[geometry.length - 1]
-  points.push({
-    lat: lastP[0],
-    lon: lastP[1],
-    estimatedArrival: 0,   // filled in step 2
-    distanceFromStart: accDist,
   })
-
-  // ── Step 2: replace interpolated times with OSRM Table API values ─────────
-  const origin = points[0]
-  const rest   = points.slice(1)   // intermediate + destination
-
-  const durations = await getAccurateTravelTimes(origin, rest)
-  rest.forEach((p, j) => {
-    p.estimatedArrival = departureTime + Math.round(durations[j])
-  })
-
-  // Fallback: if Table API returned null for the last point, use OSRM route duration
-  const last = points[points.length - 1]
-  if (!last.estimatedArrival) last.estimatedArrival = departureTime + Math.round(totalDuration)
-
-  return points
 }

@@ -1,334 +1,140 @@
 <script setup>
-import { ref, onMounted, onUnmounted, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
-import { getWeatherIcon, getWeatherLabel } from '../utils/weatherUtils.js'
+import { formatTemp, formatTime } from '../utils/format.js'
+import { weatherLabel, weatherSvg } from '../utils/weatherIcons.js'
 
 const props = defineProps({
-  routeGeometry: { type: Array, default: () => [] },
-  weatherPoints:  { type: Array, default: () => [] },
+  forecast: { type: Array, default: () => [] },
+  selected: { type: Number, default: null },
+  routeKey: { type: Object, default: null }, // cambia solo cuando hay ruta nueva
 })
+const emit = defineEmits(['select'])
 
-const mapEl = ref(null)
-let map = null
-let routeLayer = null
-let markersLayer = null
-let resizeObserver = null
+const el = ref(null)
+let map, lines, markers, observer
+let markerList = []
 
-// ── Helpers ────────────────────────────────────────────────────────────────
-const DIRECTIONS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
-function windArrow(deg) {
-  if (deg == null) return ''
-  return DIRECTIONS[Math.round(deg / 45) % 8]
-}
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
-// ── Popup HTML ─────────────────────────────────────────────────────────────
-function buildPopup(point) {
-  const icon  = getWeatherIcon(point.weathercode)
-  const cond  = getWeatherLabel(point.weathercode)
-  const temp  = point.temperature != null ? `${Math.round(point.temperature)}°C` : '—'
-  const rain  = point.precipitationProbability != null ? `${point.precipitationProbability}%` : '—'
-  const wind  = point.windspeed != null ? `${Math.round(point.windspeed)} km/h` : '—'
-  const dir   = windArrow(point.winddirection)
-  const vis   = point.visibility != null
-    ? point.visibility >= 1000 ? `${(point.visibility / 1000).toFixed(0)} km` : `${point.visibility} m`
-    : '—'
-  const time  = point.estimatedArrival != null
-    ? new Date(point.estimatedArrival * 1000).toLocaleTimeString('es-ES', {
-        hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid',
-      })
-    : ''
-
-  return `
-    <div class="wp-popup">
-      ${point.label ? `<div class="wp-popup__label">${point.label}</div>` : ''}
-      <div class="wp-popup__hero">
-        <span class="wp-popup__hero-icon">${icon}</span>
-        <div>
-          <div class="wp-popup__temp">${temp}</div>
-          <div class="wp-popup__cond">${cond}</div>
-        </div>
-      </div>
-      ${time ? `<div class="wp-popup__time">Paso estimado: ${time}</div>` : ''}
-      <div class="wp-popup__divider"></div>
-      <div class="wp-popup__row"><span class="wp-popup__metric-icon">🌧</span><span>${rain} prob. lluvia</span></div>
-      <div class="wp-popup__row"><span class="wp-popup__metric-icon">💨</span><span>${wind}${dir ? ` ${dir}` : ''}</span></div>
-      <div class="wp-popup__row"><span class="wp-popup__metric-icon">👁</span><span>${vis} visibilidad</span></div>
-    </div>
-  `
-}
-
-// ── Marker icons ───────────────────────────────────────────────────────────
-const ROLE_BORDERS = {
-  origin:       '#E8A030',
-  destination:  '#3d7fd4',
-  intermediate: 'rgba(255,255,255,0.15)',
-}
-
-function makeIcon(point) {
-  const emoji = getWeatherIcon(point.weathercode)
-  const temp  = point.temperature != null ? `${Math.round(point.temperature)}°` : '?'
-  const border = ROLE_BORDERS[point.role] ?? ROLE_BORDERS.intermediate
-
-  const html = `
-    <div class="wp-marker" style="border-color:${border}">
-      <span class="wp-marker__emoji">${emoji}</span>
-      <span class="wp-marker__temp">${temp}</span>
-    </div>
-  `
+function markerIcon(p, isSelected) {
   return L.divIcon({
-    className: '',      // suppress Leaflet's default white box
-    html,
-    iconSize:    [52, 56],
-    iconAnchor:  [26, 56],
-    popupAnchor: [0, -60],
+    className: `pin pin--${p.role}${isSelected ? ' pin--selected' : ''}`,
+    html: `<span class="pin__plate">${weatherSvg(p.code, p.isDay)}<b>${formatTemp(p.temperature)}</b></span>`,
+    iconSize: [62, 34],
+    iconAnchor: [31, 40],
   })
 }
 
-// ── Draw layers ────────────────────────────────────────────────────────────
-function drawRoute() {
-  if (!map) return
+function draw() {
+  lines.clearLayers()
+  markers.clearLayers()
+  markerList = []
+  if (!props.forecast.length) return
 
-  routeLayer?.remove()
-  markersLayer?.remove()
-
-  if (props.routeGeometry.length > 1) {
-    routeLayer = L.polyline(props.routeGeometry, {
-      color: '#E8A030',
-      weight: 4,
-      opacity: 0.9,
-    }).addTo(map)
-  }
-
-  markersLayer = L.layerGroup().addTo(map)
-
-  props.weatherPoints.forEach((point) => {
-    const marker = L.marker([point.lat, point.lon], { icon: makeIcon(point) })
-    marker.bindPopup(buildPopup(point), { maxWidth: 220, className: 'wp-popup-wrap' })
-    markersLayer.addLayer(marker)
+  const whole = props.forecast.flatMap((p) => p.path)
+  L.polyline(whole, { className: 'route-casing', weight: 11, interactive: false }).addTo(lines)
+  props.forecast.forEach((p) => {
+    L.polyline(p.path, { className: `route route--${p.rain}`, weight: 7, lineCap: 'butt', interactive: false }).addTo(lines)
   })
+  L.polyline(whole, { className: 'route-dash', weight: 1.5, dashArray: '7 8', interactive: false }).addTo(lines)
 
-  const bounds = props.routeGeometry.length > 1
-    ? L.latLngBounds(props.routeGeometry)
-    : props.weatherPoints.length
-      ? L.latLngBounds(props.weatherPoints.map((p) => [p.lat, p.lon]))
-      : null
-
-  if (bounds?.isValid()) {
-    map.fitBounds(bounds, { padding: [56, 56] })
-  }
+  markerList = props.forecast.map((p, i) => {
+    const marker = L.marker([p.lat, p.lon], {
+      icon: markerIcon(p, i === props.selected),
+      zIndexOffset: i === props.selected ? 2000 : p.role === 'way' ? 0 : 1000,
+      alt: `${p.name}, ${formatTime(p.arrival)}, ${weatherLabel(p.code)}`,
+    })
+    marker.on('click', () => emit('select', i))
+    return marker.addTo(markers)
+  })
+  declutter()
 }
 
-// ── Lifecycle ──────────────────────────────────────────────────────────────
+/** Oculta los carteles que se pisarían; origen, destino, paradas y el elegido van primero. */
+function declutter() {
+  const taken = []
+  const rank = (i) => (i === props.selected ? 0 : props.forecast[i].role !== 'way' ? 1 : 2)
+  markerList
+    .map((m, i) => ({ m, i, at: map.latLngToLayerPoint(m.getLatLng()) }))
+    .sort((a, b) => rank(a.i) - rank(b.i) || a.i - b.i)
+    .forEach(({ m, i, at }) => {
+      const clash = taken.some((t) => Math.abs(t.x - at.x) < 66 && Math.abs(t.y - at.y) < 38)
+      const show = i === props.selected || !clash
+      if (show) taken.push(at)
+      m.getElement()?.classList.toggle('pin--hidden', !show)
+    })
+}
+
+function fit() {
+  if (!props.forecast.length) return
+  map.fitBounds(L.latLngBounds(props.forecast.flatMap((p) => p.path)), { paddingTopLeft: [44, 56], paddingBottomRight: [44, 24], animate: false })
+}
+
 onMounted(() => {
-  map = L.map(mapEl.value, { center: [40.4, -3.7], zoom: 6 })
-
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  map = L.map(el.value, { center: [40.2, -3.7], zoom: 6, zoomControl: false, zoomSnap: 0.25 })
+  L.control.zoom({ position: 'topright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(map)
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     maxZoom: 19,
   }).addTo(map)
-
-  drawRoute()
-
-  // Automatically call invalidateSize whenever the container is resized
-  // (handles mobile→tablet breakpoint switch and any other layout changes)
-  resizeObserver = new ResizeObserver(() => map?.invalidateSize())
-  resizeObserver.observe(mapEl.value)
+  map.attributionControl.setPrefix(false)
+  lines = L.layerGroup().addTo(map)
+  markers = L.layerGroup().addTo(map)
+  map.on('zoomend', declutter)
+  draw()
+  fit()
+  observer = new ResizeObserver(() => { map.invalidateSize(); fit() })
+  observer.observe(el.value)
 })
 
 onUnmounted(() => {
-  resizeObserver?.disconnect()
+  observer?.disconnect()
   map?.remove()
-  map = null
 })
 
-watch(() => [props.routeGeometry, props.weatherPoints], drawRoute, { deep: true })
+watch(() => props.forecast, draw)
+watch(() => props.routeKey, fit, { flush: 'post' })
+watch(() => props.selected, (i) => {
+  draw()
+  const p = props.forecast[i]
+  if (p) map.panInside([p.lat, p.lon], { padding: [70, 70], animate: !reducedMotion() })
+})
 </script>
 
 <template>
-  <div class="map-wrapper">
-    <div ref="mapEl" class="map-container" />
-    <div v-if="!routeGeometry.length && !weatherPoints.length" class="map-placeholder">
-      <div class="map-placeholder__inner">
-        <span class="map-placeholder__icon">🗺️</span>
-        <p>Introduce tu ruta y pulsa <strong>Ver el tiempo en la ruta</strong></p>
-      </div>
-    </div>
-  </div>
+  <div ref="el" class="map" role="application" aria-label="Mapa de la ruta" />
 </template>
 
-<style lang="scss" scoped>
-@use '../assets/styles/variables' as *;
-
-.map-wrapper {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.map-container {
-  width: 100%;
-  height: 100%;
-  min-height: 300px;
-}
-
-.map-placeholder {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(11, 18, 32, 0.6);
-  pointer-events: none;
-  z-index: 1000;
-
-  &__inner {
-    text-align: center;
-    color: var(--app-muted);
-    padding: 24px;
-  }
-
-  &__icon {
-    font-size: 44px;
-    display: block;
-    margin-bottom: 14px;
-  }
-
-  p {
-    font-size: 14px;
-    line-height: 1.6;
-    strong { color: var(--app-amber); font-weight: 600; }
-  }
-}
-</style>
-
-<!-- Unscoped: Leaflet divIcon + popup (injected into DOM outside Vue scope) -->
 <style lang="scss">
-@use '../assets/styles/variables' as *;
+.map { width: 100%; height: 100%; isolation: isolate; }
 
-// ── Custom marker ──────────────────────────────────────────────────────────
-.wp-marker {
-  background: $card;
-  border: 2px solid rgba(255, 255, 255, 0.15);
-  border-radius: 10px;
-  padding: 5px 8px 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
-  // Tail / caret at the bottom
-  position: relative;
+.route-casing { stroke: #fff; stroke-linejoin: round; }
+.route { stroke: #343a41; stroke-linejoin: round; transition: stroke 0.25s; }
+.route--1 { stroke: var(--rain-1); }
+.route--2 { stroke: var(--rain-2); }
+.route--3 { stroke: var(--rain-3); }
+.route-dash { stroke: #fff; }
 
+.pin { filter: drop-shadow(0 2px 3px rgb(0 0 0 / 0.35)); }
+.pin--hidden { display: none; }
+.pin__plate {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 2px; height: 34px;
+  background: var(--panel); color: var(--ink); border-radius: 7px; font-size: 15px;
+  b { font-weight: 800; }
+  svg { width: 26px; height: 26px; }
   &::after {
-    content: '';
-    position: absolute;
-    bottom: -7px;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 4px solid transparent;
-    border-top-color: $card;
-  }
-
-  &__emoji {
-    font-size: 20px;
-    line-height: 1;
-  }
-
-  &__temp {
-    font-size: 12px;
-    font-weight: 700;
-    color: $text;
-    line-height: 1;
+    content: ''; position: absolute; top: 100%; left: 50%; translate: -50% 0;
+    border: 6px solid transparent; border-top-color: var(--panel); border-bottom: 0;
   }
 }
-
-// ── Popup wrapper ──────────────────────────────────────────────────────────
-.wp-popup-wrap {
-  .leaflet-popup-content-wrapper {
-    background: $card;
-    color: $text;
-    border: 1px solid $border;
-    border-radius: $radius-card;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-    padding: 0;
-  }
-  .leaflet-popup-content { margin: 0; }
-  .leaflet-popup-tip-container { margin-top: -1px; }
-  .leaflet-popup-tip { background: $card; }
+.pin--origin .pin__plate, .pin--destination .pin__plate, .pin--stop .pin__plate {
+  background: var(--sign); color: #fff;
+  &::after { border-top-color: var(--sign); }
 }
-
-// ── Popup content ──────────────────────────────────────────────────────────
-.wp-popup {
-  padding: 14px 16px 12px;
-  font-size: 13px;
-  line-height: 1.5;
-  min-width: 180px;
-
-  &__label {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: $amber;
-    margin-bottom: 8px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 190px;
-  }
-
-  &__hero {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 6px;
-  }
-
-  &__hero-icon { font-size: 28px; line-height: 1; }
-
-  &__temp {
-    font-size: 22px;
-    font-weight: 800;
-    color: $text;
-    line-height: 1;
-  }
-
-  &__cond {
-    font-size: 12px;
-    color: $muted;
-    margin-top: 2px;
-  }
-
-  &__time {
-    font-size: 11px;
-    color: $amber;
-    font-weight: 600;
-    margin-bottom: 8px;
-  }
-
-  &__divider {
-    height: 1px;
-    background: $border;
-    margin: 8px 0;
-  }
-
-  &__row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: $muted;
-    font-size: 12px;
-    margin-bottom: 3px;
-
-    &:last-child { margin-bottom: 0; }
-  }
-
-  &__metric-icon {
-    font-size: 12px;
-    width: 18px;
-    text-align: center;
-    flex-shrink: 0;
-  }
+.pin--selected .pin__plate {
+  background: var(--mark); color: #1a2027;
+  &::after { border-top-color: var(--mark); }
 }
 </style>

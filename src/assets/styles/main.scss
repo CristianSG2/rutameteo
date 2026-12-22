@@ -1,113 +1,85 @@
-@use 'variables' as *;
+// Paleta: señalética de autopista. El azul es la señal, el asfalto es la ruta
+// y el amarillo se reserva para lo que está seleccionado o recomendado.
+:root {
+  color-scheme: light;
+  --sign: #0a4a9e;
+  --sign-deep: #083c82;
+  --sign-soft: #bfd4ef;
+  --mark: #ffcf24;
+  --alert: #c8102e;
 
-// ─── Reset ──────────────────────────────────────────────────────────────────
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+  --ground: #e8edf2;
+  --panel: #ffffff;
+  --panel-alt: #f1f5f9;
+  --line: #d3dce5;
+  --ink: #1a2027;
+  --ink-soft: #55616e;
+
+  --road: #343a41;
+  --rain-1: #58a9e6;
+  --rain-2: #1b6fd0;
+  --rain-3: #6a2fc0;
+  --rain-ink: #14599f;
+  --temp: #d4581a;
+
+  --tiles: grayscale(0.8) contrast(0.88) brightness(1.06);
 }
 
-html,
-body,
-#app {
-  height: 100%;
-  width: 100%;
-}
-
-body {
-  background-color: var(--app-bg);
-  color: var(--app-text);
-  font-family: 'Inter', system-ui, sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
-
-// ─── Typography ─────────────────────────────────────────────────────────────
-h1, h2, h3, h4, h5, h6 {
-  line-height: 1.2;
-  font-weight: 600;
-  color: var(--app-text);
-}
-
-a {
-  color: var(--app-blue);
-  text-decoration: none;
-
-  &:hover { text-decoration: underline; }
-}
-
-// ─── Inputs & buttons base ──────────────────────────────────────────────────
-input,
-select,
-textarea,
-button {
-  font-family: inherit;
-  font-size: inherit;
-  border: none;
-  outline: none;
-}
-
-input[type='text'],
-input[type='date'],
-input[type='time'] {
-  background: var(--app-surface);
-  color: var(--app-text);
-  border: 1px solid var(--app-border);
-  border-radius: $radius-base;
-  padding: 8px 12px;
-  min-height: 44px;
-  width: 100%;
-  transition: border-color 0.2s;
-
-  &::placeholder { color: var(--app-muted); }
-
-  &:focus {
-    border-color: var(--app-blue);
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --sign: #0b4590;
+    --sign-deep: #083670;
+    --ground: #12171d;
+    --panel: #1a2128;
+    --panel-alt: #232c35;
+    --line: #35414d;
+    --ink: #eef2f6;
+    --ink-soft: #a3b0bd;
+    --alert: #ef4a5f;
+    --road: #59636e;
+    --rain-ink: #8cc8f5;
+    --temp: #ff9a5c;
+    --tiles: invert(1) hue-rotate(180deg) grayscale(0.7) brightness(0.85) contrast(0.85);
   }
 }
 
-// ─── Scrollbar ──────────────────────────────────────────────────────────────
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #app { height: 100%; }
+
+body {
+  background: var(--ground);
+  color: var(--ink);
+  font-family: 'Overpass Variable', 'Overpass', system-ui, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: var(--app-border);
-  border-radius: 99px;
+button, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+a { color: inherit; }
+
+:focus-visible { outline: 3px solid var(--mark); outline-offset: 2px; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
-// ─── Leaflet overrides ──────────────────────────────────────────────────────
-.leaflet-container {
-  background: $bg;
-  font-family: inherit;
+.leaflet-container { background: var(--ground); font: inherit; }
+.leaflet-tile-pane { filter: var(--tiles); }
+.leaflet-container .leaflet-control.leaflet-control-attribution {
+  background: var(--panel); color: var(--ink-soft); font-size: 11px;
+  a { color: inherit; }
+}
+.leaflet-container .leaflet-bar a {
+  background: var(--panel); color: var(--ink); border-color: var(--line);
+  &:hover, &:focus { background: var(--panel-alt); color: var(--ink); }
 }
 
-.leaflet-popup-content-wrapper {
-  background: var(--app-card);
-  color: var(--app-text);
-  border: 1px solid var(--app-border);
-  border-radius: $radius-card;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-}
-
-.leaflet-popup-tip {
-  background: var(--app-card);
-}
-
-.leaflet-popup-content {
-  margin: 12px 16px;
-}
-
-.leaflet-control-attribution {
-  background: rgba(11, 18, 32, 0.7) !important;
-  color: var(--app-muted) !important;
-  font-size: 10px;
-
-  a { color: var(--app-muted) !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }

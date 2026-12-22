@@ -1,324 +1,130 @@
 <script setup>
-import { ref } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import RouteForm from '../components/RouteForm.vue'
 import MapView from '../components/MapView.vue'
-import WeatherStrip from '../components/WeatherStrip.vue'
-import { searchLocation, reverseGeocode } from '../services/geocodingService.js'
-import { getRoute, getIntermediatePoints } from '../services/routingService.js'
-import { fetchWeatherForPoints } from '../services/weatherService.js'
+import RouteVerdict from '../components/RouteVerdict.vue'
+import DepartureHours from '../components/DepartureHours.vue'
+import RouteProfile from '../components/RouteProfile.vue'
+import { useRoutePlanner } from '../composables/useRoutePlanner.js'
+import { fromQuery } from '../utils/shareUrl.js'
 
-const routeGeometry = ref([])
-const weatherPoints = ref([])
-const loading = ref(false)
-const error = ref(null)
+const { status, step, error, plan, forecast, alerts, options, best, departure, selected, search } = useRoutePlanner()
 
-async function handleSearch(formData) {
-  loading.value = true
-  error.value = null
-  routeGeometry.value = []
-  weatherPoints.value = []
+const shared = fromQuery(location.search)
+// Un enlace antiguo se abre con la hora actual
+if (shared && shared.departure < Date.now() / 1000 - 3600) shared.departure = Math.floor(Date.now() / 1000)
 
-  try {
-    // 1. Resolve coordinates — use pre-geocoded coords when available (autocomplete),
-    //    fall back to Nominatim search only for manually typed values.
-    const allEntries = [
-      { text: formData.origin,      coords: formData.originCoords },
-      ...formData.stops,
-      { text: formData.destination, coords: formData.destinationCoords },
-    ]
-    const geocoded = await Promise.all(
-      allEntries.map(({ text, coords }) => coords ? Promise.resolve(coords) : searchLocation(text))
-    )
+const form = ref(null)
+const results = ref(null)
 
-    // 2. Driving route from OSRM
-    let route
-    try {
-      route = await getRoute(geocoded)
-    } catch {
-      throw new Error('Error al calcular la ruta. Inténtalo de nuevo en unos segundos.')
-    }
-    routeGeometry.value = route.geometry
+const EXAMPLES = [
+  [{ name: 'Málaga', lat: 36.7213, lon: -4.4214 }, { name: 'Santiago de Compostela', lat: 42.8782, lon: -8.5448 }],
+  [{ name: 'Madrid', lat: 40.4168, lon: -3.7038 }, { name: 'Santander', lat: 43.4623, lon: -3.8100 }],
+  [{ name: 'Sevilla', lat: 37.3891, lon: -5.9845 }, { name: 'Valencia', lat: 39.4699, lon: -0.3763 }],
+]
 
-    // 3. Sample points with estimated arrival times
-    const rawPoints = await getIntermediatePoints(
-      route.geometry,
-      formData.departureTimestamp,
-      formData.intervalKm,
-      route.duration,
-    )
+onMounted(() => { if (shared) search(shared) })
 
-    // 4. Fetch weather + reverse-geocode all points in parallel
-    const [weather, locationNames] = await Promise.all([
-      fetchWeatherForPoints(rawPoints),
-      Promise.all(rawPoints.map((p) => reverseGeocode(p.lat, p.lon))),
-    ])
+watch(departure, (ts) => form.value?.setDeparture(ts))
 
-    // 5. Enrich with labels, locationName, distance and role
-    weatherPoints.value = weather.map((w, i) => {
-      const isOrigin = i === 0
-      const isDestination = i === weather.length - 1
-      const kmFallback = `km ${Math.round(rawPoints[i].distanceFromStart / 1000)}`
-
-      return {
-        ...w,
-        distanceFromStart: rawPoints[i].distanceFromStart,
-        locationName: isOrigin ? formData.origin
-          : isDestination ? formData.destination
-          : (locationNames[i] ?? kmFallback),
-        label: isOrigin ? formData.origin
-          : isDestination ? formData.destination
-          : kmFallback,
-        role: isOrigin ? 'origin' : isDestination ? 'destination' : 'intermediate',
-      }
-    })
-  } catch (err) {
-    error.value = err.message
-  } finally {
-    loading.value = false
-  }
-}
+// En móvil el resultado queda debajo del formulario
+watch(status, async (s) => {
+  if (s !== 'ready' || !matchMedia('(max-width: 819px)').matches) return
+  await nextTick()
+  results.value?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+})
 </script>
 
 <template>
-  <div class="app-shell">
-
-    <!-- ── Topbar ──────────────────────────────────────────────────────── -->
-    <header class="topbar">
-      <div class="topbar__brand">
-        <span class="topbar__logo">ruta<span class="topbar__logo--accent">meteo</span></span>
-        <span class="topbar__tagline">El tiempo por tramos en tu ruta</span>
+  <div class="home">
+    <aside class="sign">
+      <div class="sign__board">
+        <h1 class="sign__logo">rutameteo</h1>
+        <p class="sign__tagline">El tiempo en cada punto de tu viaje, a la hora a la que pasas.</p>
+        <RouteForm ref="form" :loading="status === 'loading'" :initial="shared" @search="search" />
+        <p v-if="status === 'error'" class="sign__error" role="alert">{{ error }}</p>
       </div>
-    </header>
+    </aside>
 
-    <!-- ── Main layout ────────────────────────────────────────────────── -->
-    <div class="home">
-
-      <!-- Sidebar -->
-      <aside class="sidebar">
-        <RouteForm :loading="loading" @search="handleSearch" />
-
-        <transition name="fade">
-          <div v-if="error" class="sidebar__error">
-            <span class="sidebar__error-icon">⚠</span>
-            {{ error }}
-          </div>
-        </transition>
-      </aside>
-
-      <!-- Content: map + strip -->
-      <div class="content">
-
-        <!-- Loading overlay — covers map area only, not sidebar -->
-        <transition name="fade">
-          <div v-if="loading" class="loading-overlay">
-            <div class="loading-spinner" />
-            <p class="loading-text">Calculando tu ruta…</p>
-          </div>
-        </transition>
-
-        <div class="map-area">
-          <MapView
-            :route-geometry="routeGeometry"
-            :weather-points="weatherPoints"
-          />
+    <main class="content">
+      <div class="content__map">
+        <MapView :forecast="forecast" :selected="selected" :route-key="plan" @select="selected = $event" />
+        <div v-if="status === 'loading'" class="notice" role="status">
+          <span class="notice__road" aria-hidden="true" />{{ step }}
         </div>
-
-        <WeatherStrip :points="weatherPoints" />
+        <div v-else-if="!plan" class="notice notice--examples">
+          <p>Escribe tu ruta o prueba con una de estas</p>
+          <button v-for="e in EXAMPLES" :key="e[1].name" type="button" @click="form.load(e)">{{ e[0].name }} a {{ e[1].name }}</button>
+        </div>
       </div>
 
-    </div>
+      <section v-if="plan && forecast.length" ref="results" class="results">
+        <div class="results__head">
+          <RouteVerdict :forecast="forecast" :alerts="alerts" :plan="plan" @select="selected = $event" />
+          <DepartureHours v-model="departure" :options="options" :best="best" :base="plan.base" />
+        </div>
+        <RouteProfile :forecast="forecast" :selected="selected" @select="selected = $event" />
+      </section>
+    </main>
   </div>
 </template>
 
 <style lang="scss" scoped>
-@use '../assets/styles/variables' as *;
+@use '../assets/styles/mixins' as *;
 
-$topbar-height: 52px;
-
-// ── Shell ──────────────────────────────────────────────────────────────────
-// Mobile: natural page flow (scrollable). Tablet+: locked to 100vh.
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
-  background: var(--app-bg);
-
-  @include tablet {
-    height: 100vh;
-    overflow: hidden;
-  }
-}
-
-// ── Topbar ─────────────────────────────────────────────────────────────────
-.topbar {
-  height: $topbar-height;
-  flex-shrink: 0;
-  background: var(--app-surface);
-  border-bottom: 1px solid var(--app-border);
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-
-  @include tablet { padding: 0 20px; }
-
-  &__brand {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-  }
-
-  &__logo {
-    font-size: 20px;
-    font-weight: 800;
-    letter-spacing: -0.03em;
-    color: var(--app-text);
-
-    &--accent { color: var(--app-amber); }
-  }
-
-  // Tagline: hidden on mobile, visible from tablet up
-  &__tagline {
-    font-size: 12px;
-    color: var(--app-muted);
-    display: none;
-
-    @include tablet { display: block; }
-  }
-}
-
-// ── Home row ───────────────────────────────────────────────────────────────
-// Mobile: single column, natural height.
-// Tablet+: row layout filling remaining viewport height.
 .home {
-  display: flex;
-  flex-direction: column;
-
-  @include tablet {
-    flex: 1;
-    height: 0;          // flex trick: resolves 100% for children
-    flex-direction: row;
-  }
+  display: flex; flex-direction: column; min-height: 100%;
+  @include tablet { flex-direction: row; height: 100%; }
 }
 
-// ── Sidebar ────────────────────────────────────────────────────────────────
-.sidebar {
-  // Mobile: full-width, content-driven height, no scroll clipping
-  width: 100%;
-  background: var(--app-surface);
-  border-bottom: 1px solid var(--app-border);
-  flex-shrink: 0;
-
-  // Tablet: fixed-width column, scrollable
-  @include tablet {
-    width: 260px;
-    height: 100%;
-    border-bottom: none;
-    border-right: 1px solid var(--app-border);
-    overflow-y: auto;
-  }
-
-  // Desktop: wider sidebar
-  @include desktop {
-    width: $sidebar-width;
-  }
-
-  &__error {
-    margin: 0 20px 20px;
-    padding: 10px 12px;
-    background: rgba(232, 132, 74, 0.08);
-    border: 1px solid rgba(232, 132, 74, 0.3);
-    border-radius: $radius-base;
-    color: var(--app-warn);
-    font-size: 13px;
-    line-height: 1.5;
-    display: flex;
-    gap: 8px;
-    align-items: flex-start;
-  }
-
-  &__error-icon {
-    flex-shrink: 0;
-    font-size: 14px;
-    margin-top: 1px;
-  }
+.sign {
+  flex: none; padding: 7px; background: var(--sign); color: #fff;
+  @include tablet { width: 350px; overflow-y: auto; }
+  @include desktop { width: 384px; }
 }
+// Filete blanco de las señales de autopista
+.sign__board {
+  min-height: 100%; padding: 22px 20px 24px; border: 3px solid #fff; border-radius: 14px;
+  @include desktop { padding: 26px 26px 28px; }
+}
+.sign__logo { font-size: 38px; font-weight: 900; line-height: 1; letter-spacing: -0.035em; }
+.sign__tagline { margin: 6px 0 26px; color: var(--sign-soft); line-height: 1.35; text-wrap: balance; }
+.sign__error { margin-top: 16px; padding: 12px 14px; background: #fff; color: #a50d25; border-radius: 8px; font-weight: 600; line-height: 1.35; }
 
-// ── Content (map + strip) ──────────────────────────────────────────────────
 .content {
-  display: flex;
-  flex-direction: column;
-  position: relative;   // anchor for loading-overlay
-
-  // Mobile: natural height — map is 350px, strip is auto
-  flex-shrink: 0;
-
-  // Tablet+: .content is a FLEX ROW item inside .home.
-  // Do NOT use height:0 here — that kills cross-axis stretching.
-  // flex:1 handles width growth; align-self:stretch (default) handles height.
-  // min-height:0 prevents the default min-height:auto from causing overflow.
-  @include tablet {
-    flex: 1;
-    min-height: 0;
-    width: calc(100% - 260px);
-  }
-
-  @include desktop {
-    width: calc(100% - #{$sidebar-width});
-  }
+  flex: 1; min-width: 0; display: flex; flex-direction: column;
+  @include tablet { overflow-y: auto; }
+}
+.content__map {
+  position: relative; height: 340px; flex: none; order: 1;
+  @include tablet { order: 0; flex: 1 0 280px; height: auto; }
 }
 
-// ── Map area ───────────────────────────────────────────────────────────────
-// .map-area IS a flex COLUMN item inside .content — height:0 trick is correct here.
-.map-area {
-  position: relative;
-
-  // Mobile: explicit pixel height — Leaflet requires it
-  height: 350px;
-  flex-shrink: 0;
-
-  // Tablet+: grow to fill all space above WeatherStrip
-  @include tablet {
-    flex: 1;
-    height: 0;          // flex trick: lets height:100% resolve inside MapView
-    min-height: 0;
+.notice {
+  position: absolute; z-index: 5; left: 16px; right: 16px; bottom: 28px; margin: auto; width: fit-content;
+  display: flex; align-items: center; gap: 14px; padding: 14px 20px;
+  background: var(--panel); border-radius: 10px; font-size: 18px; font-weight: 700; box-shadow: 0 6px 24px rgb(0 20 50 / 0.25);
+}
+.notice__road {
+  width: 72px; height: 16px; border-radius: 3px;
+  background: repeating-linear-gradient(90deg, #fff 0 10px, transparent 10px 20px) 0 50% / 40px 2px repeat-x #343a41;
+  animation: drive 0.5s linear infinite;
+}
+@keyframes drive { to { background-position-x: -20px; } }
+.notice--examples {
+  flex-wrap: wrap; gap: 6px 18px; font-size: 16px; font-weight: 500;
+  p { width: 100%; color: var(--ink-soft); }
+  button {
+    min-height: 34px; font-weight: 800; text-align: left; text-decoration: underline; text-decoration-color: var(--mark);
+    text-decoration-thickness: 3px; text-underline-offset: 4px;
+    &:hover { text-decoration-color: currentColor; }
   }
 }
 
-// ── Loading overlay (map-only) ─────────────────────────────────────────────
-.loading-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 2000;
-  background: rgba(11, 18, 32, 0.78);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  backdrop-filter: blur(3px);
+.results { flex: none; background: var(--panel); border-top: 1px solid var(--line); }
+.results__head {
+  display: grid; gap: 20px; padding: 20px 16px 16px; border-bottom: 1px solid var(--line);
+  @include tablet { padding: 18px 20px 12px; }
+  @include desktop { grid-template-columns: 1fr minmax(380px, 0.8fr); gap: 36px; }
 }
-
-.loading-spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid var(--app-border);
-  border-top-color: var(--app-amber);
-  border-radius: 50%;
-  animation: spin 0.75s linear infinite;
-}
-
-.loading-text {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--app-muted);
-  letter-spacing: 0.01em;
-}
-
-@keyframes spin { to { transform: rotate(360deg); } }
-
-// ── Transitions ────────────────────────────────────────────────────────────
-.fade-enter-active,
-.fade-leave-active { transition: opacity 0.2s ease; }
-.fade-enter-from,
-.fade-leave-to     { opacity: 0; }
 </style>

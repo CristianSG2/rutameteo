@@ -1,85 +1,36 @@
 const BASE_URL = 'https://api.open-meteo.com/v1/forecast'
+const HOURLY = [
+  'temperature_2m', 'precipitation_probability', 'precipitation', 'weather_code',
+  'wind_speed_10m', 'wind_gusts_10m', 'wind_direction_10m', 'visibility', 'is_day',
+]
 
-const HOURLY_VARS = [
-  'temperature_2m',
-  'precipitation_probability',
-  'precipitation',
-  'windspeed_10m',
-  'winddirection_10m',
-  'visibility',
-  'weathercode',
-].join(',')
+/** Días de pronóstico que ofrece Open-Meteo, contando hoy. */
+export const FORECAST_DAYS = 16
+
+const isoDay = (ts) => new Date(ts * 1000).toISOString().slice(0, 10)
 
 /**
- * Returns the index of the last hourly slot that is <= the given unix timestamp.
- * @param {string[]} timeArray - ISO datetime strings from Open-Meteo
- * @param {number} unixTs - unix timestamp in seconds
- * @returns {number} index
+ * Descarga las series horarias de todos los puntos en una sola petición.
+ * Se guardan enteras para poder probar otras horas de salida sin volver a pedir nada.
  */
-function closestHourIndex(timeArray, unixTs) {
-  const targetMs = unixTs * 1000
-  let best = 0
-  for (let i = 0; i < timeArray.length; i++) {
-    if (new Date(timeArray[i]).getTime() <= targetMs) best = i
-    else break
+export async function fetchHourly(points, from, to) {
+  const lastDay = isoDay(Date.now() / 1000 + (FORECAST_DAYS - 1) * 86400)
+  const end = isoDay(to)
+  const params = new URLSearchParams({
+    latitude: points.map((p) => p.lat.toFixed(4)).join(','),
+    longitude: points.map((p) => p.lon.toFixed(4)).join(','),
+    hourly: HOURLY.join(','),
+    timeformat: 'unixtime',
+    start_date: isoDay(from),
+    end_date: end < lastDay ? end : lastDay,
+  })
+  let res
+  try {
+    res = await fetch(`${BASE_URL}?${params}`)
+  } catch {
+    res = null
   }
-  return best
-}
-
-/**
- * Fetches weather data for all route points in a single Open-Meteo request.
- * When multiple coordinates are passed, Open-Meteo returns an array of objects.
- *
- * @param {{ lat: number, lon: number, estimatedArrival: number }[]} points
- *   estimatedArrival is a unix timestamp (seconds)
- * @returns {Promise<Array>} array of weather objects, one per point
- */
-export async function fetchWeatherForPoints(points) {
-  if (!points?.length) return []
-
-  const params = new URLSearchParams()
-  points.forEach((p) => {
-    params.append('latitude', p.lat)
-    params.append('longitude', p.lon)
-  })
-  params.append('hourly', HOURLY_VARS)
-  params.append('forecast_days', '7')
-  params.append('timezone', 'Europe/Madrid')
-
-  const res = await fetch(`${BASE_URL}?${params.toString()}`)
-  if (!res.ok) throw new Error(`Open-Meteo error: ${res.status}`)
-
+  if (!res?.ok) throw new Error('El pronóstico no está disponible ahora mismo. Prueba otra vez en unos segundos.')
   const raw = await res.json()
-  // Single point → object; multiple points → array
-  const responses = Array.isArray(raw) ? raw : [raw]
-
-  return responses.map((data, i) => {
-    const { lat, lon, estimatedArrival } = points[i]
-    const {
-      time,
-      temperature_2m,
-      precipitation_probability,
-      precipitation,
-      windspeed_10m,
-      winddirection_10m,
-      visibility,
-      weathercode,
-    } = data.hourly
-
-    const idx = closestHourIndex(time, estimatedArrival)
-
-    return {
-      lat,
-      lon,
-      estimatedArrival,
-      temperature: temperature_2m[idx],
-      precipitationProbability: precipitation_probability[idx],
-      precipitation: precipitation?.[idx],
-      windspeed: windspeed_10m[idx],
-      winddirection: winddirection_10m[idx],
-      visibility: visibility[idx],
-      weathercode: weathercode[idx],
-      time: time[idx],
-    }
-  })
+  return (Array.isArray(raw) ? raw : [raw]).map((r) => r.hourly)
 }
