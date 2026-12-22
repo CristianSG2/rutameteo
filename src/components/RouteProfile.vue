@@ -27,7 +27,8 @@ onUnmounted(() => observer?.disconnect())
 const perRow = computed(() => {
   const total = props.forecast.length
   if (!props.wrap || !width.value) return total
-  return Math.min(total, Math.max(4, Math.floor((width.value - LEGEND_W) / COL_W)))
+  const max = Math.max(4, Math.floor((width.value - LEGEND_W) / COL_W))
+  return Math.ceil(total / Math.ceil(total / max)) // filas equilibradas
 })
 const rows = computed(() => {
   const out = []
