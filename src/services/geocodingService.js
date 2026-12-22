@@ -1,4 +1,5 @@
 const PHOTON = 'https://photon.komoot.io/api/'
+const PHOTON_REVERSE = 'https://photon.komoot.io/reverse'
 const OPEN_METEO = 'https://geocoding-api.open-meteo.com/v1/search'
 const NOMINATIM = 'https://nominatim.openstreetmap.org/reverse'
 
@@ -61,12 +62,44 @@ export async function searchLocation(query) {
   return found[0]
 }
 
-const nameCache = new Map()
+// Los municipios no se mueven: se recuerdan entre visitas para no repetir peticiones
+const STORE = 'rutameteo:municipios'
+const nameCache = new Map(readStore())
+
+function readStore() {
+  try {
+    return JSON.parse(localStorage.getItem(STORE)) ?? []
+  } catch {
+    return []
+  }
+}
+
+function remember(key, name) {
+  nameCache.set(key, name)
+  try {
+    localStorage.setItem(STORE, JSON.stringify([...nameCache].slice(-500)))
+  } catch {
+    // Sin almacenamiento disponible: basta con la memoria de esta visita
+  }
+}
+
 let nextSlot = 0
+let nominatimRetryAt = 0
+
+async function nameFromNominatim(lat, lon) {
+  const { address: a } = await getJson(NOMINATIM, { lat, lon, format: 'jsonv2', zoom: 10, 'accept-language': 'es' }, 6000)
+  return a?.city || a?.town || a?.village || a?.municipality || a?.county || null
+}
+
+async function nameFromPhoton(lat, lon) {
+  const data = await getJson(PHOTON_REVERSE, { lat, lon, layer: 'city', radius: 30 }, 6000)
+  return data.features?.[0]?.properties.name ?? null
+}
 
 /**
  * Municipio de una coordenada, o null si no se puede saber.
  * Nominatim admite una petición por segundo: las llamadas se espacian aquí.
+ * Si falla o nos frena, se le deja descansar y responde Photon.
  */
 export async function reverseGeocode(lat, lon, isStale = () => false) {
   const key = `${lat.toFixed(3)},${lon.toFixed(3)}`
@@ -75,12 +108,16 @@ export async function reverseGeocode(lat, lon, isStale = () => false) {
   nextSlot = Math.max(Date.now(), nextSlot) + 1100
   if (wait > 0) await new Promise((r) => setTimeout(r, wait))
   if (isStale()) return null
-  try {
-    const { address: a } = await getJson(NOMINATIM, { lat, lon, format: 'jsonv2', zoom: 10, 'accept-language': 'es' }, 8000)
-    const name = a?.city || a?.town || a?.village || a?.municipality || a?.county || null
-    nameCache.set(key, name)
-    return name
-  } catch {
-    return null
+
+  let name = null
+  if (Date.now() > nominatimRetryAt) {
+    try {
+      name = await nameFromNominatim(lat, lon)
+    } catch {
+      nominatimRetryAt = Date.now() + 15 * 60_000
+    }
   }
+  name ??= await nameFromPhoton(lat, lon).catch(() => null)
+  if (name) remember(key, name)
+  return name
 }
