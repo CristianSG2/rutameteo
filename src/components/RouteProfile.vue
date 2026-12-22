@@ -93,7 +93,7 @@ watch(() => props.selected, async (i) => {
 <style lang="scss" scoped>
 @use '../assets/styles/mixins' as *;
 
-$name: 40px; $time: 22px; $icon: 42px; $temp: 62px; $rain: 58px; $road: 30px; $row: 25px;
+$name: 38px; $time: 22px; $icon: 42px; $temp: 62px; $rain: 58px; $road: 30px; $row: 25px;
 
 .profile { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 .profile__track { display: flex; width: max-content; min-width: 100%; }
@@ -123,7 +123,7 @@ $name: 40px; $time: 22px; $icon: 42px; $temp: 62px; $rain: 58px; $road: 30px; $r
   &--selected { background: var(--panel-alt); box-shadow: inset 0 5px 0 var(--mark); }
 }
 .col__name {
-  height: $name; padding: 4px 4px 0; font-size: 14px; font-weight: 600; overflow: hidden;
+  height: $name - 4px; margin: 4px 4px 0; line-height: 17px; font-size: 14px; font-weight: 600; overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere;
 }
 .col--origin, .col--destination, .col--stop { .col__name { font-weight: 800; } }
