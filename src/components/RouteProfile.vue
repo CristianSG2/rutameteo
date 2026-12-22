@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import WeatherIcon from './WeatherIcon.vue'
 import { formatMm, formatTemp, formatTime, formatVisibility, windFrom } from '../utils/format.js'
 import { weatherLabel } from '../utils/weatherIcons.js'
@@ -7,11 +7,35 @@ import { weatherLabel } from '../utils/weatherIcons.js'
 const props = defineProps({
   forecast: { type: Array, required: true },
   selected: { type: Number, default: null },
+  wrap: { type: Boolean, default: false }, // en filas, para ver el viaje entero sin desplazarse
 })
 const emit = defineEmits(['select'])
 
 const TEMP_H = 62
+const COL_W = 82
+const LEGEND_W = 122
 const root = ref(null)
+const width = ref(0)
+let observer
+
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => { width.value = entry.contentRect.width })
+  observer.observe(root.value)
+})
+onUnmounted(() => observer?.disconnect())
+
+const perRow = computed(() => {
+  const total = props.forecast.length
+  if (!props.wrap || !width.value) return total
+  return Math.min(total, Math.max(4, Math.floor((width.value - LEGEND_W) / COL_W)))
+})
+const rows = computed(() => {
+  const out = []
+  for (let start = 0; start < props.forecast.length; start += perRow.value) {
+    out.push({ start, points: props.forecast.slice(start, start + perRow.value) })
+  }
+  return out
+})
 
 const scale = computed(() => {
   const t = props.forecast.map((p) => p.temperature)
@@ -20,7 +44,7 @@ const scale = computed(() => {
   const half = Math.max(4, (Math.max(...t) - Math.min(...t)) / 2)
   return (v) => TEMP_H - 8 - ((v - mid + half) / (2 * half)) * (TEMP_H - 34)
 })
-const curve = computed(() => props.forecast.map((p, i) => `${i * 100 + 50},${scale.value(p.temperature).toFixed(1)}`).join(' '))
+const curve = (points) => points.map((p, i) => `${i * 100 + 50},${scale.value(p.temperature).toFixed(1)}`).join(' ')
 // Raíz cuadrada: la llovizna se ve y el diluvio no se sale
 const rainHeight = (mm) => (mm < 0.1 ? 0 : Math.min(100, 14 + Math.sqrt(mm) * 22))
 
@@ -36,6 +60,7 @@ watch(() => props.selected, async (i) => {
   await nextTick()
   const col = root.value?.querySelectorAll('.col')[i]
   if (!col) return
+  if (props.wrap) return col.scrollIntoView({ block: 'nearest' })
   const box = root.value
   const left = col.offsetLeft - box.clientWidth / 2 + col.offsetWidth / 2
   box.scrollTo({ left, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
@@ -44,7 +69,7 @@ watch(() => props.selected, async (i) => {
 
 <template>
   <div ref="root" class="profile" tabindex="0" role="region" aria-label="Perfil del tiempo en la ruta">
-    <div class="profile__track" :style="{ '--n': forecast.length }">
+    <div v-for="row in rows" :key="row.start" class="profile__track" :style="{ '--n': perRow }">
       <div class="legend" aria-hidden="true">
         <span class="legend__temp">Temperatura</span>
         <span class="legend__rain">Lluvia por hora</span>
@@ -54,18 +79,18 @@ watch(() => props.selected, async (i) => {
         <span class="legend__row">Visibilidad</span>
       </div>
       <div class="cols">
-        <svg class="curve" :viewBox="`0 0 ${forecast.length * 100} ${TEMP_H}`" preserveAspectRatio="none" aria-hidden="true">
-          <polyline :points="curve" />
+        <svg class="curve" :viewBox="`0 0 ${perRow * 100} ${TEMP_H}`" preserveAspectRatio="none" aria-hidden="true">
+          <polyline :points="curve(row.points)" />
         </svg>
         <button
-          v-for="(p, i) in forecast"
-          :key="i"
+          v-for="(p, i) in row.points"
+          :key="row.start + i"
           type="button"
           class="col"
-          :class="[`col--${p.role}`, { 'col--selected': i === selected }]"
-          :aria-pressed="i === selected"
+          :class="[`col--${p.role}`, { 'col--selected': row.start + i === selected }]"
+          :aria-pressed="row.start + i === selected"
           :aria-label="describe(p)"
-          @click="emit('select', i === selected ? null : i)"
+          @click="emit('select', row.start + i === selected ? null : row.start + i)"
         >
           <span class="col__name">{{ pretty(p.name) }}</span>
           <span class="col__time">{{ formatTime(p.arrival) }}</span>
@@ -96,7 +121,10 @@ watch(() => props.selected, async (i) => {
 $name: 38px; $time: 22px; $icon: 42px; $temp: 62px; $rain: 58px; $road: 30px; $row: 25px;
 
 .profile { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.profile__track { display: flex; width: max-content; min-width: 100%; }
+.profile__track {
+  display: flex; width: max-content; min-width: 100%;
+  & + & { border-top: 1px solid var(--line); }
+}
 
 .legend {
   display: none; position: sticky; left: 0; z-index: 3; flex: none; width: 122px; padding: calc(8px + #{$name + $time + $icon}) 10px 0 20px;

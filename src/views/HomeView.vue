@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import RouteForm from '../components/RouteForm.vue'
 import MapView from '../components/MapView.vue'
 import RouteVerdict from '../components/RouteVerdict.vue'
@@ -32,6 +32,13 @@ const isTall = computed(() => {
   const span = (v) => v.reduce((a, b) => Math.max(a, b)) - v.reduce((a, b) => Math.min(a, b))
   return span(lats) > 1.1 * span(lons) * Math.cos((lats[0] * Math.PI) / 180)
 })
+
+// En móvil el perfil se desliza con el dedo; con sitio, se reparte en filas
+const wide = matchMedia('(min-width: 820px)')
+const isWide = ref(wide.matches)
+const onWide = (e) => { isWide.value = e.matches }
+wide.addEventListener('change', onWide)
+onUnmounted(() => wide.removeEventListener('change', onWide))
 
 onMounted(() => { if (shared) search(shared) })
 
@@ -73,7 +80,7 @@ watch(status, async (s) => {
           <RouteVerdict :forecast="forecast" :alerts="alerts" :plan="plan" @select="selected = $event" />
           <DepartureHours v-model="departure" :options="options" :best="best" :base="plan.base" />
         </div>
-        <RouteProfile :forecast="forecast" :selected="selected" @select="selected = $event" />
+        <RouteProfile :forecast="forecast" :selected="selected" :wrap="isTall && isWide" @select="selected = $event" />
       </section>
     </main>
   </div>
